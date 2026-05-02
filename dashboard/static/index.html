@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Protocol Deep Dive — Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Protocol Deep Dive</h1>
+            <p class="subtitle">L3 / L4 / L7 Protocol Comparison Dashboard</p>
+        </header>
+
+        <div class="controls">
+            <button id="runBtn" onclick="runBenchmark()">Run Benchmark</button>
+            <select id="payloadSize">
+                <option value="64">64 B (Small)</option>
+                <option value="1024" selected>1 KB (Medium)</option>
+                <option value="65536">64 KB (Large)</option>
+            </select>
+            <select id="iterations">
+                <option value="20">20 iterations</option>
+                <option value="50">50 iterations</option>
+                <option value="100" selected>100 iterations</option>
+                <option value="500">500 iterations</option>
+            </select>
+            <div id="progress" class="progress hidden">
+                <div id="progressBar" class="progress-bar"></div>
+                <span id="progressText"></span>
+            </div>
+        </div>
+
+        <div class="charts-grid">
+            <div class="chart-card">
+                <h2>Average Latency (ms)</h2>
+                <canvas id="latencyChart"></canvas>
+            </div>
+            <div class="chart-card">
+                <h2>Latency Distribution (P50 / P99)</h2>
+                <canvas id="percentileChart"></canvas>
+            </div>
+            <div class="chart-card">
+                <h2>Throughput (MB/s)</h2>
+                <canvas id="throughputChart"></canvas>
+            </div>
+            <div class="chart-card">
+                <h2>Connection Setup Time (ms)</h2>
+                <canvas id="setupChart"></canvas>
+            </div>
+        </div>
+
+        <div class="table-section">
+            <h2>Detailed Results</h2>
+            <table id="resultsTable">
+                <thead>
+                    <tr>
+                        <th>Protocol</th>
+                        <th>Layer</th>
+                        <th>Payload</th>
+                        <th>Iterations</th>
+                        <th>Avg (ms)</th>
+                        <th>P50 (ms)</th>
+                        <th>P99 (ms)</th>
+                        <th>Throughput</th>
+                        <th>Conn Setup</th>
+                        <th>Errors</th>
+                    </tr>
+                </thead>
+                <tbody id="resultsBody"></tbody>
+            </table>
+        </div>
+
+        <div class="info-section">
+            <h2>Protocol Characteristics</h2>
+            <div class="cards-grid">
+                <div class="info-card l4">
+                    <h3>TCP (L4)</h3>
+                    <ul>
+                        <li>3-way handshake (SYN → SYN-ACK → ACK)</li>
+                        <li>Ordered, reliable delivery</li>
+                        <li>Flow control &amp; congestion control</li>
+                        <li>Graceful close (4-way FIN)</li>
+                    </ul>
+                </div>
+                <div class="info-card l4">
+                    <h3>UDP (L4)</h3>
+                    <ul>
+                        <li>No handshake — send immediately</li>
+                        <li>No ordering guarantee</li>
+                        <li>No flow control</li>
+                        <li>Packets may be lost</li>
+                    </ul>
+                </div>
+                <div class="info-card l7">
+                    <h3>HTTP/1.1 (L7)</h3>
+                    <ul>
+                        <li>Text-based headers</li>
+                        <li>One request per connection (or keep-alive)</li>
+                        <li>No multiplexing</li>
+                        <li>Headers repeated every request</li>
+                    </ul>
+                </div>
+                <div class="info-card l7">
+                    <h3>HTTP/2 (L7)</h3>
+                    <ul>
+                        <li>Binary framing</li>
+                        <li>Multiplexing on single connection</li>
+                        <li>HPACK header compression</li>
+                        <li>TLS required (ALPN negotiation)</li>
+                    </ul>
+                </div>
+                <div class="info-card l7">
+                    <h3>gRPC (L7)</h3>
+                    <ul>
+                        <li>Protobuf binary serialization</li>
+                        <li>Built on HTTP/2</li>
+                        <li>4 RPC patterns (unary, streams)</li>
+                        <li>Smaller wire size vs JSON</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="inspect-section">
+            <h2>Inspect in Browser DevTools</h2>
+            <p>Start the servers in separate terminals, then open these URLs with DevTools Network tab:</p>
+            <div class="inspect-links">
+                <a href="http://127.0.0.1:9011" target="_blank">HTTP/1.1 → :9011</a>
+                <a href="https://127.0.0.1:9012" target="_blank">HTTP/2 → :9012</a>
+            </div>
+        </div>
+
+        <footer>
+            <p>System: <span id="sysInfo">—</span></p>
+            <p>Last run: <span id="lastRun">—</span></p>
+        </footer>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
