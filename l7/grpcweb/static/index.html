@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>gRPC-Web Demo — Protocol Deep Dive</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f1117; color: #e1e4e8; padding: 2rem;
+        }
+        .container { max-width: 900px; margin: 0 auto; }
+        h1 { color: #58a6ff; margin-bottom: 0.5rem; }
+        .subtitle { color: #8b949e; margin-bottom: 2rem; }
+        .section { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem; }
+        h2 { font-size: 1.1rem; color: #e1e4e8; margin-bottom: 1rem; }
+        .arch-diagram {
+            background: #0d1117; border: 1px solid #21262d; border-radius: 6px;
+            padding: 1rem; font-family: monospace; font-size: 0.85rem;
+            color: #8b949e; margin-bottom: 1rem; white-space: pre; overflow-x: auto;
+        }
+        .arch-diagram .highlight { color: #58a6ff; font-weight: bold; }
+        .arch-diagram .green { color: #3fb950; }
+        .arch-diagram .yellow { color: #d29922; }
+        .controls { display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+        button {
+            background: #238636; color: white; border: none; padding: 0.6rem 1.2rem;
+            border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600;
+        }
+        button:hover { background: #2ea043; }
+        button:disabled { background: #21262d; color: #484f58; cursor: not-allowed; }
+        button.secondary { background: #30363d; }
+        button.secondary:hover { background: #484f58; }
+        input {
+            background: #21262d; color: #e1e4e8; border: 1px solid #30363d;
+            padding: 0.6rem 1rem; border-radius: 6px; font-size: 0.9rem; width: 200px;
+        }
+        .log {
+            background: #0d1117; border: 1px solid #21262d; border-radius: 6px;
+            padding: 1rem; font-family: monospace; font-size: 0.8rem;
+            max-height: 400px; overflow-y: auto; white-space: pre-wrap;
+        }
+        .log-entry { margin: 0.2rem 0; }
+        .log-entry.send { color: #3fb950; }
+        .log-entry.recv { color: #d29922; }
+        .log-entry.info { color: #8b949e; }
+        .log-entry.error { color: #f85149; }
+        .badge {
+            display: inline-block; padding: 0.15rem 0.5rem; border-radius: 12px;
+            font-size: 0.75rem; font-weight: 600; margin-right: 0.5rem;
+        }
+        .badge-grpcweb { background: #1a2d47; color: #58a6ff; }
+        .badge-grpc { background: #2d1a1a; color: #ff7b72; }
+        .compare-table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+        .compare-table th, .compare-table td {
+            padding: 0.5rem 1rem; text-align: left; border-bottom: 1px solid #21262d;
+        }
+        .compare-table th { color: #8b949e; font-size: 0.85rem; }
+        .note { color: #8b949e; font-size: 0.85rem; margin-top: 1rem; }
+        .note strong { color: #d29922; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>gRPC-Web Demo</h1>
+        <p class="subtitle">Browser → grpc-web (HTTP/1.1) → Go wrapper → gRPC server</p>
+
+        <div class="section">
+            <h2>Architecture</h2>
+            <div class="arch-diagram"><span class="highlight">Browser (JavaScript)</span>
+  │
+  │  <span class="yellow">HTTP/1.1 POST</span>
+  │  Content-Type: application/grpc-web+proto
+  │  x-grpc-web: 1
+  │
+  ▼
+<span class="highlight">grpc-web Go Wrapper</span> (:9014)
+  │
+  │  <span class="green">Native gRPC (HTTP/2)</span>
+  │  Binary protobuf frames
+  │
+  ▼
+<span class="highlight">gRPC Server</span> (:9013)</div>
+            <p class="note">
+                <strong>DevTools Network 탭</strong>에서 요청을 확인하면:<br>
+                - Content-Type: <code>application/grpc-web+proto</code><br>
+                - Request/Response body: base64 인코딩된 protobuf 바이너리<br>
+                - gRPC 상태: <code>grpc-status</code> 트레일러로 반환
+            </p>
+        </div>
+
+        <div class="section">
+            <h2>Unary RPC Test</h2>
+            <div class="controls">
+                <input type="text" id="message" placeholder="Message to echo" value="Hello gRPC-Web!">
+                <button onclick="sendUnary()">Send Unary</button>
+                <button class="secondary" onclick="sendStream()">Server Stream (5 msgs)</button>
+                <button class="secondary" onclick="clearLog()">Clear Log</button>
+            </div>
+            <div class="log" id="log"></div>
+        </div>
+
+        <div class="section">
+            <h2>gRPC vs gRPC-Web Comparison</h2>
+            <table class="compare-table">
+                <tr>
+                    <th></th>
+                    <th><span class="badge badge-grpc">gRPC native</span></th>
+                    <th><span class="badge badge-grpcweb">gRPC-Web</span></th>
+                </tr>
+                <tr><td>Transport</td><td>HTTP/2 직접</td><td>HTTP/1.1 또는 HTTP/2</td></tr>
+                <tr><td>Client</td><td>Go, Java, Python 등</td><td>Browser JavaScript</td></tr>
+                <tr><td>Framing</td><td>HTTP/2 DATA frames</td><td>grpc-web frame (5-byte header)</td></tr>
+                <tr><td>Trailers</td><td>HTTP/2 trailers</td><td>Body 끝에 trailer frame 포함</td></tr>
+                <tr><td>DevTools</td><td>확인 불가</td><td>Network 탭에서 확인 가능</td></tr>
+                <tr><td>Streaming</td><td>모든 패턴 지원</td><td>Unary + Server Stream만</td></tr>
+                <tr><td>Proxy 필요</td><td>아니오</td><td>예 (Envoy 또는 Go wrapper)</td></tr>
+            </table>
+        </div>
+    </div>
+
+    <script>
+    const GRPCWEB_URL = window.location.origin;
+    const log = document.getElementById('log');
+
+    function addLog(type, msg) {
+        const entry = document.createElement('div');
+        entry.className = `log-entry ${type}`;
+        const ts = new Date().toISOString().split('T')[1].slice(0, -1);
+        entry.textContent = `[${ts}] ${msg}`;
+        log.appendChild(entry);
+        log.scrollTop = log.scrollHeight;
+    }
+
+    function clearLog() {
+        log.innerHTML = '';
+    }
+
+    // Encode a simple EchoRequest protobuf manually
+    // field 1 (sequence): varint, field 2 (payload): bytes, field 3 (timestamp_ns): varint
+    function encodeEchoRequest(seq, message) {
+        const encoder = new TextEncoder();
+        const payloadBytes = encoder.encode(message);
+
+        const parts = [];
+        // field 1: sequence (varint, field number 1, wire type 0)
+        parts.push(0x08); // (1 << 3) | 0
+        parts.push(...encodeVarint(seq));
+
+        // field 2: payload (length-delimited, field number 2, wire type 2)
+        parts.push(0x12); // (2 << 3) | 2
+        parts.push(...encodeVarint(payloadBytes.length));
+        parts.push(...payloadBytes);
+
+        // field 3: timestamp_ns (varint, field number 3, wire type 0)
+        parts.push(0x18); // (3 << 3) | 0
+        const now = BigInt(Date.now()) * 1000000n;
+        parts.push(...encodeVarint64(now));
+
+        return new Uint8Array(parts);
+    }
+
+    function encodeVarint(value) {
+        const bytes = [];
+        while (value > 127) {
+            bytes.push((value & 0x7f) | 0x80);
+            value >>>= 7;
+        }
+        bytes.push(value & 0x7f);
+        return bytes;
+    }
+
+    function encodeVarint64(value) {
+        const bytes = [];
+        let v = BigInt(value);
+        while (v > 127n) {
+            bytes.push(Number(v & 0x7fn) | 0x80);
+            v >>= 7n;
+        }
+        bytes.push(Number(v & 0x7fn));
+        return bytes;
+    }
+
+    // Wrap protobuf message in grpc-web frame: [compression(1) + length(4) + data]
+    function frameGrpcWeb(protoBytes) {
+        const frame = new Uint8Array(5 + protoBytes.length);
+        frame[0] = 0x00; // no compression
+        const len = protoBytes.length;
+        frame[1] = (len >> 24) & 0xff;
+        frame[2] = (len >> 16) & 0xff;
+        frame[3] = (len >> 8) & 0xff;
+        frame[4] = len & 0xff;
+        frame.set(protoBytes, 5);
+        return frame;
+    }
+
+    // Decode grpc-web response frame
+    function parseGrpcWebResponse(buffer) {
+        const view = new DataView(buffer);
+        const frames = [];
+        let offset = 0;
+
+        while (offset < buffer.byteLength) {
+            const flags = view.getUint8(offset);
+            const length = view.getUint32(offset + 1);
+            offset += 5;
+
+            if (flags === 0x80) {
+                // Trailer frame
+                const trailer = new TextDecoder().decode(new Uint8Array(buffer, offset, length));
+                frames.push({ type: 'trailer', data: trailer });
+            } else {
+                // Data frame
+                const data = new Uint8Array(buffer, offset, length);
+                frames.push({ type: 'data', data: data });
+            }
+            offset += length;
+        }
+        return frames;
+    }
+
+    // Decode EchoResponse protobuf (simplified)
+    function decodeEchoResponse(bytes) {
+        let offset = 0;
+        const result = { sequence: 0, payload: '', serverTimestampNs: 0, processingNs: 0 };
+
+        while (offset < bytes.length) {
+            const tag = bytes[offset++];
+            const fieldNum = tag >> 3;
+            const wireType = tag & 0x07;
+
+            if (wireType === 0) { // varint
+                let value = 0n;
+                let shift = 0n;
+                while (offset < bytes.length) {
+                    const b = bytes[offset++];
+                    value |= BigInt(b & 0x7f) << shift;
+                    if ((b & 0x80) === 0) break;
+                    shift += 7n;
+                }
+                if (fieldNum === 1) result.sequence = Number(value);
+                else if (fieldNum === 3) result.serverTimestampNs = Number(value);
+                else if (fieldNum === 4) result.processingNs = Number(value);
+            } else if (wireType === 2) { // length-delimited
+                let len = 0;
+                let shift = 0;
+                while (offset < bytes.length) {
+                    const b = bytes[offset++];
+                    len |= (b & 0x7f) << shift;
+                    if ((b & 0x80) === 0) break;
+                    shift += 7;
+                }
+                const data = bytes.slice(offset, offset + len);
+                offset += len;
+                if (fieldNum === 2) result.payload = new TextDecoder().decode(data);
+            }
+        }
+        return result;
+    }
+
+    async function sendUnary() {
+        const message = document.getElementById('message').value;
+        const protoBytes = encodeEchoRequest(1, message);
+        const frame = frameGrpcWeb(protoBytes);
+
+        addLog('info', `--- Unary RPC: /echo.EchoService/Echo ---`);
+        addLog('send', `Encoding protobuf: sequence=1, payload="${message}" (${protoBytes.length} bytes)`);
+        addLog('send', `grpc-web frame: [0x00][${protoBytes.length} bytes length][protobuf data] = ${frame.length} bytes total`);
+        addLog('send', `POST /echo.EchoService/Echo`);
+        addLog('info', `  Content-Type: application/grpc-web+proto`);
+        addLog('info', `  x-grpc-web: 1`);
+
+        try {
+            const start = performance.now();
+            const resp = await fetch(`${GRPCWEB_URL}/echo.EchoService/Echo`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/grpc-web+proto',
+                    'x-grpc-web': '1',
+                },
+                body: frame,
+            });
+            const elapsed = (performance.now() - start).toFixed(2);
+
+            addLog('recv', `Response status: ${resp.status} (${elapsed}ms)`);
+            addLog('info', `  Content-Type: ${resp.headers.get('content-type')}`);
+
+            const buffer = await resp.arrayBuffer();
+            addLog('recv', `Response body: ${buffer.byteLength} bytes`);
+
+            const frames = parseGrpcWebResponse(buffer);
+            for (const f of frames) {
+                if (f.type === 'data') {
+                    const decoded = decodeEchoResponse(f.data);
+                    addLog('recv', `Decoded: sequence=${decoded.sequence}, payload="${decoded.payload}", processing=${decoded.processingNs}ns`);
+                } else if (f.type === 'trailer') {
+                    addLog('info', `Trailers: ${f.data.trim()}`);
+                }
+            }
+            addLog('info', `Check DevTools Network tab for full request/response details!`);
+
+        } catch (err) {
+            addLog('error', `Error: ${err.message}`);
+        }
+    }
+
+    async function sendStream() {
+        const message = document.getElementById('message').value;
+        const protoBytes = encodeEchoRequest(1, message);
+        const frame = frameGrpcWeb(protoBytes);
+
+        addLog('info', `--- Server Stream: /echo.EchoService/EchoServerStream ---`);
+        addLog('send', `POST /echo.EchoService/EchoServerStream`);
+        addLog('info', `  Content-Type: application/grpc-web+proto`);
+
+        try {
+            const start = performance.now();
+            const resp = await fetch(`${GRPCWEB_URL}/echo.EchoService/EchoServerStream`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/grpc-web+proto',
+                    'x-grpc-web': '1',
+                },
+                body: frame,
+            });
+            const elapsed = (performance.now() - start).toFixed(2);
+            addLog('recv', `Response received (${elapsed}ms)`);
+
+            const buffer = await resp.arrayBuffer();
+            addLog('recv', `Response body: ${buffer.byteLength} bytes (multiple frames)`);
+
+            const frames = parseGrpcWebResponse(buffer);
+            let msgCount = 0;
+            for (const f of frames) {
+                if (f.type === 'data') {
+                    msgCount++;
+                    const decoded = decodeEchoResponse(f.data);
+                    addLog('recv', `Stream msg ${msgCount}: sequence=${decoded.sequence}, payload="${decoded.payload}"`);
+                } else if (f.type === 'trailer') {
+                    addLog('info', `Trailers: ${f.data.trim()}`);
+                }
+            }
+            addLog('info', `Stream completed: ${msgCount} messages received`);
+
+        } catch (err) {
+            addLog('error', `Error: ${err.message}`);
+        }
+    }
+
+    // Auto-show instructions
+    addLog('info', 'gRPC-Web Demo Ready');
+    addLog('info', '1. Open DevTools (F12) > Network tab');
+    addLog('info', '2. Click "Send Unary" or "Server Stream"');
+    addLog('info', '3. Inspect the HTTP request/response in Network tab');
+    addLog('info', '   - Content-Type: application/grpc-web+proto');
+    addLog('info', '   - Request body: grpc-web framed protobuf');
+    addLog('info', '   - grpc-status trailer in response');
+    addLog('info', '');
+    </script>
+</body>
+</html>

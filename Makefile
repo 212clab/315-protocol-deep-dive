@@ -1,5 +1,5 @@
 .PHONY: all proto build clean demo benchmark dashboard \
-	run-l3 run-l4-tcp run-l4-udp run-l7-http1 run-l7-http2 run-l7-grpc
+	run-l3 run-l4-tcp run-l4-udp run-l7-http1 run-l7-http2 run-l7-grpc run-l7-grpcweb
 
 all: proto build
 
@@ -18,6 +18,7 @@ build:
 	go build -o bin/l7-http2    ./cmd/l7-http2
 	go build -o bin/l7-grpc     ./cmd/l7-grpc
 	go build -o bin/benchmark   ./cmd/benchmark
+	go build -o bin/l7-grpcweb  ./cmd/l7-grpcweb
 	go build -o bin/dashboard   ./cmd/dashboard
 
 # Individual protocol demos
@@ -38,6 +39,9 @@ run-l7-http2:
 
 run-l7-grpc:
 	go run ./cmd/l7-grpc -mode=both
+
+run-l7-grpcweb:
+	go run ./cmd/l7-grpcweb
 
 # Run all demos sequentially
 demo: run-l4-tcp run-l4-udp run-l7-http1 run-l7-http2 run-l7-grpc
